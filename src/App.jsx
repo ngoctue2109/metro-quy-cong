@@ -29,6 +29,7 @@ import {
   Bell
 } from 'lucide-react';
 import DemoPayment from './DemoPayment.jsx';
+import RouteStationsMap from './RouteStationsMap.jsx';
 import AdminCustomer, { AdminTicketActions, DemoClockInfo } from './AdminCustomer.jsx';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, tokenOf, clearToken, startSession } from './db.js';
@@ -772,13 +773,6 @@ export default function App({ mode = 'customer' }) {
     const studentCount = paidOrders.filter((o) => o.isStudent).length;
     return Math.round((studentCount / paidOrders.length) * 100);
   }, [paidOrders]);
-
-  const filteredStations = useMemo(() => {
-    if (!searchQuery.trim()) return stations;
-    return stations.filter((s) =>
-      s.name.toLowerCase().includes(searchQuery.toLowerCase())
-    );
-  }, [stations, searchQuery]);
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -1940,7 +1934,7 @@ export default function App({ mode = 'customer' }) {
                     Tra cứu tuyến & Nhà ga Metro Quý Công
                   </h2>
                   <p className="text-xs text-slate-500 mt-1">
-                    Tuyến Metro Quý Công 01: Ga Quý Công Trung Tâm ↔ Ga Bến Xe Suối Tiên • Tần suất: 5 - 10 phút/chuyến • Giờ chạy: 05:00 - 23:30
+                    {stations[0]?.line || "Tuyến Metro Quý Công 01"}: {stations[0]?.name || "Chưa có ga"} ↔ {stations[stations.length - 1]?.name || "Chưa có ga"} • Tần suất: 5 - 10 phút/chuyến
                   </p>
                 </div>
                 <div className="relative w-full lg:w-72">
@@ -1955,32 +1949,7 @@ export default function App({ mode = 'customer' }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {filteredStations.map((st) => (
-                  <div
-                    key={st.id}
-                    className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-3"
-                  >
-                    <div>
-                      <p className="text-[11px] font-bold text-blue-700">{st.id} • {st.line}</p>
-                      <h3 className="text-sm font-bold text-slate-900 mt-0.5">{st.name}</h3>
-                      <p className="text-xs text-slate-500 mt-1 flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {st.hours} • 5-10 phút/chuyến
-                      </p>
-                    </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
-                        st.status === 'Hoạt động'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-amber-50 text-amber-700 border border-amber-200'
-                      }`}
-                    >
-                      {st.status}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              <RouteStationsMap stations={stations} searchQuery={searchQuery} />
             </div>
           )}
         </main>

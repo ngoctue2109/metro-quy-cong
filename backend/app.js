@@ -17,7 +17,7 @@ app.post('/auth/logout',async(req,res)=>{await query('DELETE FROM sessions WHERE
 app.get('/state',async(req,res)=>{
     const u=req.user;
     const [st,pr,fa,orders,sp,accounts]=await Promise.all([
-        query('SELECT s.id,s.name,r.name AS line,s.hours,s.status FROM stations s JOIN routes r ON r.id=s.route_id WHERE NOT s.archived ORDER BY s.position'),
+        query('SELECT s.id,s.name,r.name AS line,s.hours,s.status,s.position FROM stations s JOIN routes r ON r.id=s.route_id WHERE NOT s.archived ORDER BY s.position'),
         query('SELECT code,type,value,description,active FROM promo_codes WHERE NOT archived'+(u.role==='admin'?'':' AND active')+' ORDER BY code'),
         query("SELECT per_station,base_price,ticket_type,student_price FROM fares WHERE route_id=1"),
         listOrders(u),query('SELECT code FROM saved_promos WHERE user_id=$1',[u.id]),
