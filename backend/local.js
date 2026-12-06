@@ -14,8 +14,16 @@ app.disable('x-powered-by');
 app.use('/api', api);
 const dist = resolve('dist');
 if (existsSync(resolve(dist, 'index.html'))) {
-    app.get('/admin', (_, res) => res.sendFile(resolve(dist, 'admin.html')));
-    app.use(express.static(dist));
+    // HTML luôn được kiểm tra lại để tránh dùng bundle cũ với API mới sau redeploy.
+    app.get('/admin', (_, res) => {
+        res.set('Cache-Control', 'no-store');
+        res.sendFile(resolve(dist, 'admin.html'));
+    });
+    app.use(express.static(dist, {
+        setHeaders(res, path) {
+            if (path.endsWith('.html')) res.setHeader('Cache-Control', 'no-store');
+        }
+    }));
 } else if (process.env.NODE_ENV === 'production') {
     throw new Error('Thiếu dist. Chạy npm run build trước khi npm start.');
 }

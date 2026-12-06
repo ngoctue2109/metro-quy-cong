@@ -543,9 +543,9 @@ export default function App({ mode = 'customer' }) {
   };
 
   // --- Booking Handler ---
-  const handleBookTicket = e => {
+  const openCheckout = e => {
     e.preventDefault();
-    if (!agreeNoRefund || !dbReady || busyRef.current) return;
+    if (!agreeNoRefund || !dbReady || busyRef.current || checkout) return;
     const body = { fromStation, toStation, ticketType, quantity, isStudent: ticketType === 'Vé tháng' && isStudentDiscount,
       studentUniversity, studentIdCode, promoCode: appliedPromo?.code || null, paymentMethod, agreeNoRefund,
       expectedTotal: calculatedFare.total };
@@ -553,12 +553,14 @@ export default function App({ mode = 'customer' }) {
     if (!requestId.current || requestKey.current !== key) {
       requestId.current = crypto.randomUUID(); requestKey.current = key;
     }
+    // Bước 1: chỉ mở hộp thoại, tuyệt đối chưa gọi POST /orders.
     setCheckoutError('');
-    setGeneratedTicket(null);
     setCheckout({...body, requestId: requestId.current});
   };
   const confirmCheckout = outcome => {
     if (!checkout || busyRef.current) return;
+    // Bước 2: chỉ gọi API khi người dùng đã chọn một kịch bản hợp lệ.
+    if (outcome !== 'success' && outcome !== 'failure') return;
     setCheckoutError('');
     return mutate('/orders', 'POST', {...checkout, paymentOutcome: outcome}, 'Thanh toán mô phỏng thành công! Vé QR đã sẵn sàng.', order => {
       setGeneratedTicket(order); setAgreeNoRefund(false); requestId.current = null;
@@ -1410,13 +1412,14 @@ export default function App({ mode = 'customer' }) {
           {customerTab === 'book' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               <form
-                onSubmit={handleBookTicket}
+                onSubmit={openCheckout}
                 className="lg:col-span-2 bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6"
               >
                 <div>
                   <h2 className="text-xl font-extrabold text-slate-900">
                     Đặt vé & Thanh toán Metro Quý Công
                   </h2>
+                  <p className="text-xs text-teal-700 font-semibold mt-1">Thanh toán 2 bước: mở hộp thoại, sau đó chọn kịch bản.</p>
                   <p className="text-xs text-slate-500 mt-1">
                     Hệ thống bán vé tàu điện Metro Quý Công • Giá cơ bản {baseFarePerStation.toLocaleString('vi-VN')}đ/chặng
                   </p>
@@ -1735,7 +1738,7 @@ export default function App({ mode = 'customer' }) {
                   </div>
                   <button
                     type="submit"
-                    disabled={!agreeNoRefund || busy || !dbReady}
+                    disabled={!agreeNoRefund || busy || !dbReady || Boolean(checkout)}
                     className={`px-8 py-3.5 rounded-xl font-bold text-sm shadow-lg transition-all flex items-center justify-center gap-2 ${
                       agreeNoRefund
                         ? 'bg-gradient-to-r from-blue-700 to-teal-600 text-white hover:opacity-95 cursor-pointer'

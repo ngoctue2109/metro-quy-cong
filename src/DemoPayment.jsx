@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 
 // Chỉ sử dụng dữ liệu thử nghiệm. Không gửi thông tin ví/thẻ lên máy chủ.
@@ -13,6 +14,7 @@ export default function DemoPayment({ booking, busy, error, onClose, onConfirm }
     const cardMode = booking.paymentMethod === 'Thẻ nội địa';
     const field = 'w-full rounded-xl border border-slate-200 p-3 text-sm';
     function confirm(outcome) {
+        if (busy || !['success', 'failure'].includes(outcome)) return;
         if (walletMode && wallet !== '0900000000') {
             setValidation('Vui lòng nhập số ví thử nghiệm 0900000000. Không nhập số thật.');
             return;
@@ -24,8 +26,8 @@ export default function DemoPayment({ booking, busy, error, onClose, onConfirm }
         setValidation('');
         onConfirm(outcome);
     }
-    return (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Thanh toán mô phỏng">
+    return createPortal(
+        <div className="fixed inset-0 z-[100] bg-slate-900/60 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Thanh toán mô phỏng">
             <div className="bg-white rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
                 <div className="flex items-center justify-between gap-3">
                     <h2 className="text-xl font-extrabold text-slate-900">Thanh toán mô phỏng</h2>
@@ -56,6 +58,7 @@ export default function DemoPayment({ booking, busy, error, onClose, onConfirm }
                     <button type="button" disabled={busy} onClick={()=>confirm('failure')} className="rounded-xl bg-rose-600 text-white font-bold p-3 disabled:opacity-50">Thanh toán thất bại</button>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 }
