@@ -67,6 +67,14 @@ function TicketQRCode({ code, size = 140 }) {
   return <QRCodeSVG value={code} size={size} marginSize={2} level="M" className="bg-white rounded-xl border border-slate-200" />;
 }
 
+// Khóa quét cho mọi vé không còn hiệu lực; vé ngày/tháng không giới hạn lượt.
+function canScanTicket(ticket, now = Date.now()) {
+  if (!ticket || ticket.isRefunded || ticket.revokedAt || ticket.usageStatus !== 'Còn hiệu lực') return false;
+  if (ticket.ticketType === 'Vé lượt' && !(Number(ticket.remainingTrips) > 0)) return false;
+  if (ticket.expiresAt && now + Number(ticket.demoOffsetMs || 0) >= new Date(ticket.expiresAt).getTime()) return false;
+  return true;
+}
+
 function LandingPage({ onLogin, onRegister }) {
   const features = [
     {
@@ -664,7 +672,10 @@ export default function App({ mode = 'customer' }) {
     setCheckout(prev => ({...prev, paymentMethod: method}));
     setCheckoutError('');
   };
-  const handleToggleGateScan = id => mutate(`/orders/${encodeURIComponent(id)}/scan`, 'POST', {}, 'Đã mô phỏng quét vé qua cổng thành công.');
+  const handleToggleGateScan = id => {
+    if (busyRef.current || !canScanTicket(orders.find(order => order.id === id))) return;
+    return mutate(`/orders/${encodeURIComponent(id)}/scan`, 'POST', {}, 'Đã mô phỏng quét vé qua cổng thành công.');
+  };
   const handleDeleteAccount = account => {
     if (!window.confirm(`Xóa vĩnh viễn ${account.email} và toàn bộ đơn, vé, giao dịch? Chỉ dùng cho dữ liệu demo.`)) return;
     return mutate(`/admin/accounts/${encodeURIComponent(account.id)}`, 'DELETE', undefined, 'Đã xóa tài khoản khách hàng.');
@@ -1112,15 +1123,15 @@ export default function App({ mode = 'customer' }) {
 
             <button
               type="button"
-              disabled={busy || inspectedTicket.usageStatus !== 'Còn hiệu lực'}
+              disabled={busy || !canScanTicket(inspectedTicket, nowTick)}
               onClick={() => handleToggleGateScan(inspectedTicket.id)}
               className={`w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all ${
-                inspectedTicket.isRefunded
+                busy || !canScanTicket(inspectedTicket, nowTick)
                   ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                   : 'bg-slate-900 hover:bg-slate-800 text-white'
               }`}
             >
-              <ScanLine className="w-4 h-4 text-teal-400" />
+              <ScanLine className={`w-4 h-4 ${busy || !canScanTicket(inspectedTicket, nowTick) ? 'text-slate-400' : 'text-teal-400'}`} />
               Mô phỏng quét QR qua cổng ga
             </button>
           </div>
@@ -1882,15 +1893,15 @@ export default function App({ mode = 'customer' }) {
                             </button>
                             <button
                               type="button"
-                              disabled={busy || ticket.usageStatus !== 'Còn hiệu lực'}
+                              disabled={busy || !canScanTicket(ticket, nowTick)}
                               onClick={() => handleToggleGateScan(ticket.id)}
                               className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                                ticket.isRefunded
+                                busy || !canScanTicket(ticket, nowTick)
                                   ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
                                   : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
                               }`}
                             >
-                              <ScanLine className="w-3.5 h-3.5 text-teal-600" />
+                              <ScanLine className={`w-3.5 h-3.5 ${busy || !canScanTicket(ticket, nowTick) ? 'text-slate-400' : 'text-teal-600'}`} />
                               Mô phỏng quét QR
                             </button>
                           </div>
