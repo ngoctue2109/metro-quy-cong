@@ -259,7 +259,6 @@ export default function App({ mode = 'customer' }) {
   const [selectedAccountId, setSelectedAccountId] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('QR Banking');
   const [agreeNoRefund, setAgreeNoRefund] = useState(false);
-  const [generatedTicket, setGeneratedTicket] = useState(null);
   const [inspectedTicket, setInspectedTicket] = useState(null);
   const [nowTick, setNowTick] = useState(Date.now());
 
@@ -307,7 +306,6 @@ export default function App({ mode = 'customer' }) {
     setSavedPromos([]);
     setStations([]);
     setPromoCodes([]);
-    setGeneratedTicket(null);
     setInspectedTicket(null);
     setAppliedPromo(null);
     setAgreeNoRefund(false);
@@ -422,12 +420,6 @@ export default function App({ mode = 'customer' }) {
     if (!latest || latest.revokedAt) setInspectedTicket(null);
     else if (latest !== inspectedTicket) setInspectedTicket(latest);
   }, [orders, inspectedTicket]);
-  useEffect(() => {
-    if (!generatedTicket) return;
-    const latest = orders.find(o => o.id === generatedTicket.id);
-    if (!latest || latest.revokedAt) setGeneratedTicket(null);
-    else if (latest !== generatedTicket) setGeneratedTicket(latest);
-  }, [orders, generatedTicket]);
   useEffect(() => {
     if (appliedPromo) {
       const latest = promoCodes.find(p => p.code === appliedPromo.code && p.active);
@@ -569,14 +561,20 @@ export default function App({ mode = 'customer' }) {
       return mutate(`/orders/${encodeURIComponent(orderId)}/extra-trip`, 'POST', body,
         'Thanh toán thành công! Đã thêm một chuyến vào vé hiện tại.', order => {
           extraTripRequests.current.delete(orderId);
-          setGeneratedTicket(prev => prev?.id === orderId ? order : prev);
           setInspectedTicket(prev => prev?.id === orderId ? order : prev);
           setCheckout(null);
         }, err => setCheckoutError(err.message));
     }
-    return mutate('/orders', 'POST', {...checkout, paymentOutcome: outcome}, 'Thanh toán mô phỏng thành công! Vé QR đã sẵn sàng.', order => {
-      setGeneratedTicket(order); setAgreeNoRefund(false); requestId.current = null;
+    return mutate('/orders', 'POST', {...checkout, paymentOutcome: outcome}, 'Thanh toán mô phỏng thành công! Vé QR đã được lưu trong Vé của tôi.', () => {
+      // Chỉ đặt lại biểu mẫu sau khi Backend xác nhận đã phát hành vé.
+      setAppliedPromo(null);
+      setPromoInput('');
+      setAgreeNoRefund(false);
+      setQuantity(1);
+      requestId.current = null;
+      requestKey.current = '';
       setCheckout(null);
+      setCustomerTab('tickets');
     }, err => {
       setCheckoutError(err.message);
     });
@@ -1728,87 +1726,21 @@ export default function App({ mode = 'customer' }) {
                 </div>
               </form>
 
-              {/* Right Column: Generated QR Ticket Preview */}
+              {/* Vé đã thanh toán chỉ hiển thị trong mục Vé của tôi. */}
               <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 flex flex-col items-center justify-center text-center">
-                {generatedTicket ? (
-                  <div className="w-full space-y-4">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200">
-                      <CheckCircle2 className="w-4 h-4" />
-                      Đã xuất vé Metro Quý Công
-                    </div>
-                    <h3 className="text-lg font-extrabold text-slate-900">
-                      Vé điện tử QR
-                    </h3>
-                    <div className="flex justify-center">
-                      <TicketQRCode code={generatedTicket.qrCode} size={160} />
-                    </div>
-                    <div className="bg-slate-50 rounded-2xl p-4 text-left space-y-2 text-xs border border-slate-100">
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Mã vé:</span>
-                        <span className="font-bold text-slate-900">{generatedTicket.id}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Hành trình:</span>
-                        <span className="font-bold text-slate-900 text-right">
-                          {generatedTicket.fromStation} → {generatedTicket.toStation}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Loại vé:</span>
-                        <span className="font-bold text-blue-700">
-                          {generatedTicket.ticketType} (x{generatedTicket.quantity})
-                          {generatedTicket.isStudent ? ' • Sinh viên' : ''}
-                        </span>
-                      </div>
-                      {generatedTicket.isStudent && (
-                        <div className="flex justify-between gap-2">
-                          <span className="text-slate-500">Trường / MSSV:</span>
-                          <span className="font-bold text-indigo-700 text-right">
-                            {generatedTicket.studentUniversity} ({generatedTicket.studentIdCode})
-                          </span>
-                        </div>
-                      )}
-                      {generatedTicket.promoCode && (
-                        <div className="flex justify-between">
-                          <span className="text-slate-500">Mã giảm giá:</span>
-                          <span className="font-bold text-emerald-700">
-                            {generatedTicket.promoCode} (-{generatedTicket.promoDiscount?.toLocaleString('vi-VN')}đ)
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Tổng tiền:</span>
-                        <span className="font-bold text-slate-900">
-                          {generatedTicket.totalPrice.toLocaleString('vi-VN')}đ
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busy || generatedTicket.usageStatus !== 'Còn hiệu lực'}
-                      onClick={() => handleToggleGateScan(generatedTicket.id)}
-                      className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all"
-                    >
-                      <ScanLine className="w-4 h-4 text-teal-400" />
-                      Mô phỏng quét QR qua cổng ga
-                    </button>
-                    <span className="inline-block px-3 py-1 rounded-full bg-amber-50 text-amber-700 text-[11px] font-bold border border-amber-200">
-                      Hoàn tiền trong {getRefundWindowLabel(generatedTicket.ticketType)}
-                    </span>
+                <div className="space-y-3 py-10">
+                  <div className="w-16 h-16 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                    <QrCode className="w-8 h-8" />
                   </div>
-                ) : (
-                  <div className="space-y-3 py-10">
-                    <div className="w-16 h-16 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-                      <QrCode className="w-8 h-8" />
-                    </div>
-                    <h3 className="text-base font-bold text-slate-700">
-                      Chưa có vé vừa tạo
-                    </h3>
-                    <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                      Chọn ga đi, ga đến, đồng ý chính sách hoàn tiền và thanh toán để nhận mã vé QR Metro Quý Công.
-                    </p>
-                  </div>
-                )}
+                  <h3 className="text-base font-bold text-slate-700">Vé điện tử QR</h3>
+                  <p className="text-xs text-slate-500 max-w-xs mx-auto">
+                    Sau khi thanh toán thành công, vé sẽ được lưu trong mục Vé của tôi. Bạn có thể xem mã QR, sử dụng vé và quản lý các chuyến đi tại đó.
+                  </p>
+                  <button type="button" onClick={() => setCustomerTab('tickets')}
+                    className="px-4 py-2 rounded-xl bg-blue-50 text-blue-700 text-sm font-bold hover:bg-blue-100 transition-all">
+                    Xem vé của tôi ({myTickets.length})
+                  </button>
+                </div>
               </div>
             </div>
           )}
