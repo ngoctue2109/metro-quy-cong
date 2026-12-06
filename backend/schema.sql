@@ -37,6 +37,17 @@ CREATE TABLE IF NOT EXISTS orders (
  CHECK(NOT is_student OR (student_university IS NOT NULL AND student_id_code IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS orders_owner ON orders(user_id,created_at DESC);
+-- Một tài khoản chỉ dùng mỗi mã một lần. Giữ nguyên các đơn trùng từ bản cũ.
+CREATE INDEX IF NOT EXISTS orders_promo_usage ON orders(user_id,promo_code) WHERE promo_code IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS orders_promo_once
+BEFORE INSERT ON orders
+WHEN NEW.promo_code IS NOT NULL AND EXISTS (
+    SELECT 1 FROM orders WHERE user_id=NEW.user_id AND promo_code=NEW.promo_code
+)
+BEGIN
+    SELECT RAISE(ABORT, 'PROMO_ALREADY_USED');
+END;
+
 CREATE TABLE IF NOT EXISTS payments (
  id text PRIMARY KEY DEFAULT (lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2) || '-a' || substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6)))), order_id text NOT NULL REFERENCES orders(id),
  kind text NOT NULL CHECK(kind IN ('purchase','extra_trip','refund')), amount integer NOT NULL CHECK(amount>=0),

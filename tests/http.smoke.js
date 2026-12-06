@@ -50,6 +50,22 @@ try{
  const refund=await call('/orders','POST',{...body,quantity:1,expectedTotal:unit,requestId:randomUUID()},b.token,201);
  const done=await call(`/orders/${refund.id}/refund`,'POST',{},b.token);assert.equal(done.isRefunded,true);
  await call(`/orders/${refund.id}/refund`,'POST',{},b.token,409);
+ // Kiểm tra voucher một lần/tài khoản nếu DB thử nghiệm có mã đang hoạt động.
+ const promo=state.promoCodes.find(p=>p.active);
+ if(promo){
+   const reduction=Math.min(unit,promo.type==='percent'?Math.round(unit*promo.value/100):promo.value);
+   const v={...body,quantity:1,promoCode:promo.code,expectedTotal:unit-reduction,requestId:randomUUID()};
+   await call('/saved-promos','POST',{code:promo.code},a.token);
+   await call('/orders','POST',{...v,paymentOutcome:'failure'},a.token,402);
+   const used=await call('/orders','POST',v,a.token,201);
+   assert.equal(used.promoCode,promo.code);
+   await call('/orders','POST',{...v,requestId:randomUUID()},a.token,409);
+   await call('/saved-promos','POST',{code:promo.code},a.token,409);
+   await call(`/orders/${used.id}/refund`,'POST',{},a.token);
+   await call('/orders','POST',{...v,requestId:randomUUID()},a.token,409);
+   await call('/orders','POST',{...v,requestId:randomUUID()},b.token,201);
+   assert.ok((await call('/state','GET',undefined,a.token)).orders.some(o=>o.promoCode===promo.code));
+ }
  await call(`/admin/accounts/${admin.user.id}`,'DELETE',undefined,admin.token,403);
  await call('/auth/logout','POST',undefined,a.token);await call('/auth/me','GET',undefined,a.token,401);
  await call(`/admin/accounts/${a.user.id}`,'DELETE',undefined,admin.token);created=created.filter(id=>id!==a.user.id);

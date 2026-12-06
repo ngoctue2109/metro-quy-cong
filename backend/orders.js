@@ -24,6 +24,11 @@ async function getOrder(q,id) {
     const {rows:[o]}=await q(selectOrder+' WHERE o.id=$1',[id]);
     return view(o);
 }
+// Đơn đã thanh toán (kể cả đã hoàn tiền hoặc thu hồi vé) là lịch sử dùng mã.
+export async function hasUsedPromo(q, userId, code) {
+    const {rowCount} = await q('SELECT 1 FROM orders WHERE user_id=$1 AND promo_code=$2 LIMIT 1',[userId,code]);
+    return rowCount > 0;
+}
 export async function book(user,b) {
     requireRule(user.role==='customer','Chỉ khách hàng được đặt vé.',403);
     requireRule(TYPES.includes(b.ticketType) && METHODS.includes(b.paymentMethod),'Loại vé hoặc phương thức thanh toán không hợp lệ.');
@@ -39,7 +44,7 @@ export async function book(user,b) {
 
         // Trùng requestId không thể tạo thêm đơn. Không chấp nhận mã của người khác.
         const {rows:[existing]}=await q('SELECT user_id FROM orders WHERE id=$1',[id]);
-        if(existing){requireRule(existing.user_id===user.id,'Mã yêu cầu đã được sử dụng.',409);return getOrder(q,id);}
+        if(existing){requireRule(existing.user_id===user.id && b.paymentOutcome==='success','Mã yêu cầu đã được sử dụng.',409);return getOrder(q,id);}
         // BEGIN IMMEDIATE bảo vệ thao tác đọc và ghi trong cùng transaction.
 
         const {rows:stations}=await q('SELECT * FROM stations WHERE NOT archived ORDER BY position');
@@ -51,7 +56,9 @@ export async function book(user,b) {
         if(b.promoCode){
             requireRule(text(b.promoCode,40),'Mã giảm giá không hợp lệ.');
             const {rows:[p]}=await q('SELECT * FROM promo_codes WHERE code=$1 AND active AND NOT archived',[b.promoCode.trim().toUpperCase()]);
-            requireRule(p,'Mã giảm giá không còn hiệu lực.'); promo=p;
+            requireRule(p,'Mã giảm giá không còn hiệu lực.');
+            requireRule(!(await hasUsedPromo(q,user.id,p.code)),'Bạn đã sử dụng mã giảm giá này. Mỗi tài khoản chỉ được sử dụng một lần.',409);
+            promo=p;
         }
         const prices=fare({ticketType:b.ticketType,quantity:b.quantity,isStudent,distance:Math.abs(stations.indexOf(from)-stations.indexOf(to)),baseFare:f.per_station,basePrice:f.base_price,studentPrice:f.student_price,promo});
         requireRule(b.expectedTotal===prices.totalPrice,'Giá đã thay đổi. Vui lòng kiểm tra lại giá trước khi thanh toán.',409);

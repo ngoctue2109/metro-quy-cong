@@ -238,6 +238,11 @@ export default function App({ mode = 'customer' }) {
   const [orders, setOrders] = useState([]);
   const [promoCodes, setPromoCodes] = useState([]);
   const [savedPromos, setSavedPromos] = useState([]);
+  // API trả toàn bộ lịch sử đơn hàng của chính khách hàng, kể cả vé hoàn/thu hồi.
+  const usedPromoCodes = useMemo(() => new Set(
+    orders.filter(o => o.promoCode).map(o => o.promoCode)
+  ), [orders]);
+
 
   // --- Navigation State ---
   const [customerTab, setCustomerTab] = useState('book'); // 'book' | 'tickets' | 'routes'
@@ -423,10 +428,13 @@ export default function App({ mode = 'customer' }) {
   useEffect(() => {
     if (appliedPromo) {
       const latest = promoCodes.find(p => p.code === appliedPromo.code && p.active);
-      if (!latest) setAppliedPromo(null);
+      if (!latest || usedPromoCodes.has(appliedPromo.code)) {
+        setAppliedPromo(null);
+        setPromoInput('');
+      }
       else if (latest.value !== appliedPromo.value || latest.type !== appliedPromo.type) setAppliedPromo(latest);
     }
-  }, [promoCodes, appliedPromo]);
+  }, [promoCodes, appliedPromo, usedPromoCodes]);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -488,7 +496,7 @@ export default function App({ mode = 'customer' }) {
 
     const subtotal = unitPrice * Math.max(1, quantity);
     let promoDiscount = 0;
-    if (appliedPromo && appliedPromo.active) {
+    if (appliedPromo && appliedPromo.active && !usedPromoCodes.has(appliedPromo.code)) {
       if (appliedPromo.type === 'percent') {
         promoDiscount = Math.round((subtotal * appliedPromo.value) / 100);
       } else {
@@ -503,7 +511,7 @@ export default function App({ mode = 'customer' }) {
       promoDiscount,
       total: Math.max(0, subtotal - promoDiscount)
     };
-  }, [fromStation, toStation, ticketType, quantity, isStudentDiscount, appliedPromo, stations, baseFarePerStation, fares]);
+  }, [fromStation, toStation, ticketType, quantity, isStudentDiscount, appliedPromo, stations, baseFarePerStation, fares, usedPromoCodes]);
 
   // --- Promo Code Handler ---
   const handleApplyPromo = () => {
@@ -511,6 +519,11 @@ export default function App({ mode = 'customer' }) {
     if (!code) {
       setAppliedPromo(null);
       showToast('Vui lòng nhập mã giảm giá!', 'error');
+      return;
+    }
+    if (usedPromoCodes.has(code)) {
+      setAppliedPromo(null);
+      showToast('Mã giảm giá này đã được sử dụng. Mỗi tài khoản chỉ dùng một lần.', 'error');
       return;
     }
     const found = promoCodes.find((p) => p.code === code && p.active);
@@ -524,11 +537,15 @@ export default function App({ mode = 'customer' }) {
   };
 
   const handleSavePromo = code => {
-    if (savedPromos.includes(code)) return;
+    if (savedPromos.includes(code) || usedPromoCodes.has(code)) return;
     return mutate('/saved-promos', 'POST', {code}, `Đã lưu mã ${code} vào ví ưu đãi!`);
   };
 
   const handleUseSavedPromo = (promo) => {
+    if (usedPromoCodes.has(promo.code)) {
+      showToast('Mã giảm giá này đã được sử dụng.', 'error');
+      return;
+    }
     setPromoInput(promo.code);
     setAppliedPromo(promo);
     showToast(`Đã áp dụng mã ${promo.code} (${promo.description})!`);
@@ -538,6 +555,11 @@ export default function App({ mode = 'customer' }) {
   const openCheckout = e => {
     e.preventDefault();
     if (!agreeNoRefund || !dbReady || busyRef.current || checkout) return;
+    if (appliedPromo && usedPromoCodes.has(appliedPromo.code)) {
+      setAppliedPromo(null); setPromoInput('');
+      showToast('Mã giảm giá đã được sử dụng. Vui lòng kiểm tra lại giá.', 'error');
+      return;
+    }
     const body = { fromStation, toStation, ticketType, quantity, isStudent: ticketType === 'Vé tháng' && isStudentDiscount,
       studentUniversity, studentIdCode, promoCode: appliedPromo?.code || null, paymentMethod, agreeNoRefund,
       expectedTotal: calculatedFare.total };
@@ -773,13 +795,13 @@ export default function App({ mode = 'customer' }) {
   );
 
   const unsavedPromoCount = useMemo(
-    () => activePromoNotifications.filter((p) => !savedPromos.includes(p.code)).length,
-    [activePromoNotifications, savedPromos]
+    () => activePromoNotifications.filter((p) => !savedPromos.includes(p.code) && !usedPromoCodes.has(p.code)).length,
+    [activePromoNotifications, savedPromos, usedPromoCodes]
   );
 
   const savedPromoObjects = useMemo(
-    () => promoCodes.filter((p) => p.active && savedPromos.includes(p.code)),
-    [promoCodes, savedPromos]
+    () => promoCodes.filter((p) => p.active && (savedPromos.includes(p.code) || usedPromoCodes.has(p.code))),
+    [promoCodes, savedPromos, usedPromoCodes]
   );
 
   // ============================================================================
@@ -1284,6 +1306,7 @@ export default function App({ mode = 'customer' }) {
                       ) : (
                         activePromoNotifications.map((promo) => {
                           const isSaved = savedPromos.includes(promo.code);
+                          const isUsed = usedPromoCodes.has(promo.code);
                           return (
                             <div
                               key={promo.code}
@@ -1295,7 +1318,7 @@ export default function App({ mode = 'customer' }) {
                                     {promo.code}
                                   </span>
                                   <span className="text-[10px] font-bold text-teal-700">
-                                    Ưu đãi mới
+                                    {isUsed ? 'Đã sử dụng' : 'Ưu đãi mới'}
                                   </span>
                                 </div>
                                 <p className="text-xs text-slate-600 mt-1 truncate">
@@ -1304,15 +1327,15 @@ export default function App({ mode = 'customer' }) {
                               </div>
                               <button
                                 type="button"
-                                disabled={isSaved}
+                                disabled={isSaved || isUsed}
                                 onClick={() => handleSavePromo(promo.code)}
                                 className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all ${
-                                  isSaved
+                                  isUsed ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : isSaved
                                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
                                     : 'bg-slate-900 hover:bg-slate-800 text-white'
                                 }`}
                               >
-                                {isSaved ? 'Đã lưu' : 'Lưu mã'}
+                                {isUsed ? 'Đã sử dụng' : isSaved ? 'Đã lưu' : 'Lưu mã'}
                               </button>
                             </div>
                           );
@@ -1606,16 +1629,17 @@ export default function App({ mode = 'customer' }) {
                   {savedPromoObjects.length > 0 && (
                     <div className="pt-2 border-t border-slate-200/80 space-y-2">
                       <p className="text-[11px] font-bold text-slate-500 uppercase">
-                        Mã giảm giá đã lưu ({savedPromoObjects.length})
+                        Mã giảm giá của bạn ({savedPromoObjects.length})
                       </p>
                       <div className="flex flex-wrap gap-2">
                         {savedPromoObjects.map((promo) => {
-                          const isUsing = appliedPromo?.code === promo.code;
+                          const isUsed = usedPromoCodes.has(promo.code);
+                          const isUsing = !isUsed && appliedPromo?.code === promo.code;
                           return (
                             <div
                               key={promo.code}
                               className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs ${
-                                isUsing
+                                isUsed ? 'bg-slate-100 border-slate-200 text-slate-500' : isUsing
                                   ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
                                   : 'bg-white border-slate-200 text-slate-700'
                               }`}
@@ -1628,18 +1652,19 @@ export default function App({ mode = 'customer' }) {
                               </div>
                               <button
                                 type="button"
+                                disabled={isUsed}
                                 onClick={() =>
                                   isUsing
                                     ? (setAppliedPromo(null), setPromoInput(''))
                                     : handleUseSavedPromo(promo)
                                 }
                                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
-                                  isUsing
+                                  isUsed ? 'bg-slate-200 text-slate-500 cursor-not-allowed' : isUsing
                                     ? 'bg-rose-100 text-rose-700 hover:bg-rose-200'
                                     : 'bg-blue-600 text-white hover:bg-blue-700'
                                 }`}
                               >
-                                {isUsing ? 'Bỏ chọn' : 'Sử dụng'}
+                                {isUsed ? 'Đã sử dụng' : isUsing ? 'Bỏ chọn' : 'Sử dụng'}
                               </button>
                             </div>
                           );

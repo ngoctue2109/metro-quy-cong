@@ -2,7 +2,7 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { query, transaction } from './db.js';
 import { register, login, authenticate, admin } from './auth.js';
-import { listOrders, book, changeOrder, manageTicket } from './orders.js';
+import { listOrders, book, changeOrder, manageTicket, hasUsedPromo } from './orders.js';
 import { requireRule, integer, text } from './rules.js';
 const app=express();
 app.disable('x-powered-by');
@@ -29,8 +29,12 @@ app.post('/orders/:id/:action',async(req,res)=>res.json(await changeOrder(req.us
 app.post('/saved-promos',async(req,res)=>{
     const code=req.body?.code;
     requireRule(text(code,40),'Mã không hợp lệ.');
-    const result=await query('INSERT INTO saved_promos(user_id,code) SELECT $1,code FROM promo_codes WHERE code=$2 AND active AND NOT archived ON CONFLICT DO NOTHING',[req.user.id,code]);
-    if(!result.rowCount){const {rowCount}=await query('SELECT 1 FROM saved_promos WHERE user_id=$1 AND code=$2',[req.user.id,code]);requireRule(rowCount,'Mã không tồn tại hoặc đã ngừng áp dụng.',404);}
+    const normalized = code.trim().toUpperCase();
+    await transaction(async q=>{
+        requireRule(!(await hasUsedPromo(q,req.user.id,normalized)),'Bạn đã sử dụng mã giảm giá này.',409);
+        const result=await q('INSERT INTO saved_promos(user_id,code) SELECT $1,code FROM promo_codes WHERE code=$2 AND active AND NOT archived ON CONFLICT DO NOTHING',[req.user.id,normalized]);
+        if(!result.rowCount){const {rowCount}=await q('SELECT 1 FROM saved_promos WHERE user_id=$1 AND code=$2',[req.user.id,normalized]);requireRule(rowCount,'Mã không tồn tại hoặc đã ngừng áp dụng.',404);}
+    });
     res.json({ok:true});
 });
 app.delete('/saved-promos/:code',async(req,res)=>{await query('DELETE FROM saved_promos WHERE user_id=$1 AND code=$2',[req.user.id,req.params.code]);res.json({ok:true});});
@@ -102,6 +106,7 @@ app.delete('/admin/accounts/:id',async(req,res)=>{
 app.use((req,res)=>res.status(404).json({message:'API không tồn tại.'}));
 app.use((err,req,res,next)=>{
     if(res.headersSent)return next(err);
+    if(err.errcode===1811 && err.message?.includes('PROMO_ALREADY_USED'))return res.status(409).json({message:'Bạn đã sử dụng mã giảm giá này.'});
     if([1555,2067].includes(err.errcode))return res.status(409).json({message:'Dữ liệu đã tồn tại hoặc yêu cầu đã được xử lý.'});
     if(err.errcode===787)return res.status(409).json({message:'Dữ liệu đang được tham chiếu.'});
     if(err.status>=400&&err.status<500)return res.status(err.status).json({message:err.message});
