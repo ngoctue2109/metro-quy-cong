@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { query, transaction } from './db.js';
 import { DAY, TYPES, METHODS, requireRule, integer, text, fare, usage, canRefund, scan, canAddTrip } from './rules.js';
-const selectOrder = `SELECT o.*, a.name AS customer_name, f.ticket_type, t.qr_code, t.remaining_trips,t.scan_count,t.expires_at,
+const selectOrder = `SELECT o.*, a.name AS customer_name, f.ticket_type, t.qr_code, t.remaining_trips,t.scan_count,t.expires_at,t.revoked_at,t.demo_offset_ms,
  (SELECT method FROM payments WHERE order_id=o.id AND kind='purchase') AS payment_method
  FROM orders o JOIN accounts a ON a.id=o.user_id JOIN fares f ON f.id=o.fare_id JOIN tickets t ON t.order_id=o.id`;
 export function view(o) {
@@ -12,7 +12,8 @@ export function view(o) {
         unitPrice:o.unit_price, isStudent:o.is_student, studentUniversity:o.student_university, studentIdCode:o.student_id_code,
         promoCode:o.promo_code, promoDiscount:o.promo_discount, totalPrice:o.total_price, paymentMethod:o.payment_method,
         createdAt:new Intl.DateTimeFormat('vi-VN',{ timeZone:'Asia/Ho_Chi_Minh', dateStyle:'short', timeStyle:'short' }).format(ts),
-        createdTimestamp:ts, expiresAt:o.expires_at, qrCode:o.qr_code, usageStatus:status,
+        createdTimestamp:ts, expiresAt:o.expires_at, qrCode:o.revoked_at ? null : o.qr_code, usageStatus:status,
+        revokedAt:o.revoked_at, demoOffsetMs:o.demo_offset_ms || 0,
         isRefunded:o.payment_status==='refunded', status:o.payment_status==='refunded'?'Đã hoàn tiền (100%)':'Đã thanh toán' };
 }
 export async function listOrders(user, q=query) {
@@ -28,6 +29,7 @@ export async function book(user,b) {
     requireRule(TYPES.includes(b.ticketType) && METHODS.includes(b.paymentMethod),'Loại vé hoặc phương thức thanh toán không hợp lệ.');
     requireRule(text(b.fromStation,150) && text(b.toStation,150) && b.fromStation!==b.toStation,'Ga đi và ga đến không hợp lệ.');
     requireRule(b.agreeNoRefund===true,'Cần đồng ý chính sách hoàn tiền.');
+    requireRule(['success','failure'].includes(b.paymentOutcome),'Cần chọn kịch bản thanh toán mô phỏng.');
     requireRule(typeof b.isStudent==='boolean','Thông tin ưu đãi không hợp lệ.');
     const isStudent=b.isStudent && b.ticketType===TYPES[2];
     if(isStudent) requireRule(text(b.studentUniversity,150)&&text(b.studentIdCode,40),'Thiếu thông tin sinh viên.');
@@ -53,6 +55,7 @@ export async function book(user,b) {
         }
         const prices=fare({ticketType:b.ticketType,quantity:b.quantity,isStudent,distance:Math.abs(stations.indexOf(from)-stations.indexOf(to)),baseFare:f.per_station,basePrice:f.base_price,studentPrice:f.student_price,promo});
         requireRule(b.expectedTotal===prices.totalPrice,'Giá đã thay đổi. Vui lòng kiểm tra lại giá trước khi thanh toán.',409);
+        requireRule(b.paymentOutcome==='success','Thanh toán mô phỏng thất bại. Không trừ tiền, không phát hành vé. Bạn có thể thử lại.',402);
         const now=new Date();
         const expiry=b.ticketType===TYPES[0]?null:new Date(now.getTime()+(b.ticketType===TYPES[1]?DAY:30*DAY));
         await q(`INSERT INTO orders(id,user_id,fare_id,from_station_id,to_station_id,from_name,to_name,quantity,unit_price,promo_code,promo_discount,total_price,is_student,student_university,student_id_code,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,[id,user.id,f.id,from.id,to.id,from.name,to.name,b.quantity,prices.unitPrice,promo?.code??null,prices.promoDiscount,prices.totalPrice,isStudent,isStudent?b.studentUniversity.trim():null,isStudent?b.studentIdCode.trim().toUpperCase():null,now]);
@@ -80,6 +83,26 @@ export async function changeOrder(user,id,action) {
             await q('UPDATE tickets SET remaining_trips=remaining_trips+1 WHERE order_id=$1',[id]);
             await q("INSERT INTO payments(order_id,kind,amount,method) VALUES($1,'extra_trip',$2,$3)",[id,o.unit_price,o.payment_method]);
         }else requireRule(false,'Thao tác không hợp lệ.');
+        return getOrder(q,id);
+    });
+}
+
+// Admin thu hồi vé, giữ đơn hàng và giao dịch để không làm sai doanh thu.
+export async function manageTicket(user, id, action) {
+    requireRule(user.role === 'admin', 'Không có quyền quản trị.', 403);
+    requireRule(['revoke','advance-24h','advance-30d','reset-clock'].includes(action), 'Thao tác không hợp lệ.');
+    return transaction(async q => {
+        const { rows:[o] } = await q(selectOrder + ' WHERE o.id=$1', [id]);
+        requireRule(o, 'Không tìm thấy vé.', 404);
+        requireRule(!o.revoked_at && o.payment_status === 'paid', 'Vé đã thu hồi hoặc hoàn tiền.', 409);
+        if (action === 'revoke') {
+            await q('UPDATE tickets SET revoked_at=$2 WHERE order_id=$1', [id,new Date()]);
+        } else {
+            requireRule(o.ticket_type !== TYPES[0] && o.expires_at, 'Chỉ tua thời gian vé ngày/tháng.');
+            const offset = action === 'reset-clock' ? 0 : o.demo_offset_ms + (action === 'advance-24h' ? DAY : 30*DAY);
+            requireRule(Number.isSafeInteger(offset) && offset <= 3650*DAY, 'Đã vượt giới hạn thời gian mô phỏng. Hãy đặt lại.');
+            await q('UPDATE tickets SET demo_offset_ms=$2 WHERE order_id=$1',[id,offset]);
+        }
         return getOrder(q,id);
     });
 }

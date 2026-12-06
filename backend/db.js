@@ -15,6 +15,10 @@ db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mo
 try {
     db.exec('BEGIN IMMEDIATE');
     db.exec(readFileSync(fileURLToPath(new URL('./schema.sql', import.meta.url)), 'utf8'));
+    // Migration bổ sung, an toàn với file SQLite trên Volume đang chạy.
+    const columns = new Set(db.prepare('PRAGMA table_info(tickets)').all().map(c => c.name));
+    if (!columns.has('revoked_at')) db.exec('ALTER TABLE tickets ADD COLUMN revoked_at text');
+    if (!columns.has('demo_offset_ms')) db.exec('ALTER TABLE tickets ADD COLUMN demo_offset_ms integer NOT NULL DEFAULT 0 CHECK(demo_offset_ms >= 0)');
     db.exec('COMMIT');
 } catch (error) {
     db.exec('ROLLBACK');

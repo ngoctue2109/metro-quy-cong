@@ -22,8 +22,10 @@ try{
  const active=state.stations.filter(s=>s.status==='Hoạt động');assert.ok(active.length>=2,'Cần ít nhất hai ga hoạt động');
  const from=active[0],to=active[1],f=state.fares.find(x=>x.ticket_type==='Vé lượt');
  const unit=f.base_price+Math.abs(state.stations.indexOf(from)-state.stations.indexOf(to))*f.per_station;
- const body={fromStation:from.name,toStation:to.name,ticketType:'Vé lượt',quantity:3,isStudent:false,studentUniversity:'',studentIdCode:'',promoCode:null,paymentMethod:'QR Banking',agreeNoRefund:true,expectedTotal:unit*3,requestId:randomUUID(),userId:b.user.id,unitPrice:1};
+ const body={fromStation:from.name,toStation:to.name,ticketType:'Vé lượt',quantity:3,isStudent:false,studentUniversity:'',studentIdCode:'',promoCode:null,paymentMethod:'QR Banking',paymentOutcome:'success',agreeNoRefund:true,expectedTotal:unit*3,requestId:randomUUID(),userId:b.user.id,unitPrice:1};
  await call('/orders','POST',{...body,expectedTotal:1},a.token,409);
+ await call('/orders','POST',{...body,paymentOutcome:'failure'},a.token,402);
+ assert.equal((await call('/state','GET',undefined,a.token)).orders.length,0);
  const o=await call('/orders','POST',body,a.token,201);assert.equal(o.userId,a.user.id);assert.equal(o.totalPrice,unit*3);assert.equal(o.remainingTrips,3);
  const duplicate=await call('/orders','POST',body,a.token,201);assert.equal(duplicate.id,o.id);
  assert.equal((await call('/state','GET',undefined,b.token)).orders.length,0);
@@ -34,6 +36,12 @@ try{
  const day=state.fares.find(x=>x.ticket_type==='Vé ngày');
  const pass=await call('/orders','POST',{...body,ticketType:'Vé ngày',quantity:1,expectedTotal:day.base_price,requestId:randomUUID()},b.token,201);
  const scannedPass=await call(`/orders/${pass.id}/scan`,'POST',{},b.token);assert.equal(scannedPass.usageStatus,'Còn hiệu lực');assert.equal(scannedPass.scanCount,1);
+ await call(`/admin/tickets/${pass.id}/advance-24h`,'POST',{},b.token,403);
+ const expired=await call(`/admin/tickets/${pass.id}/advance-24h`,'POST',{},admin.token);assert.equal(expired.usageStatus,'Hết hạn');
+ await call(`/orders/${pass.id}/scan`,'POST',{},b.token,409);
+ const restored=await call(`/admin/tickets/${pass.id}/reset-clock`,'POST',{},admin.token);assert.equal(restored.usageStatus,'Còn hiệu lực');
+ const revoked=await call(`/admin/tickets/${pass.id}/revoke`,'POST',{},admin.token);assert.equal(revoked.usageStatus,'Đã thu hồi');assert.equal(revoked.qrCode,null);
+ await call(`/orders/${pass.id}/scan`,'POST',{},b.token,409);
  const refund=await call('/orders','POST',{...body,quantity:1,expectedTotal:unit,requestId:randomUUID()},b.token,201);
  const done=await call(`/orders/${refund.id}/refund`,'POST',{},b.token);assert.equal(done.isRefunded,true);
  await call(`/orders/${refund.id}/refund`,'POST',{},b.token,409);

@@ -21,18 +21,21 @@ export function fare({ ticketType, quantity, isStudent, distance, baseFare, base
 }
 export function usage(order, now = Date.now()) {
     if (order.payment_status === 'refunded') return 'Đã hoàn tiền';
+    if (order.revoked_at) return 'Đã thu hồi';
+    now += Number(order.demo_offset_ms || 0);
     if (order.expires_at && now >= new Date(order.expires_at).getTime()) return 'Hết hạn';
     if (order.ticket_type === TYPES[0] && order.remaining_trips === 0) return 'Đã sử dụng';
     return 'Còn hiệu lực';
 }
 export function canRefund(order, now = Date.now()) {
     const window = order.ticket_type === TYPES[0] ? 15 * 60000 : order.ticket_type === TYPES[1] ? DAY : 3 * DAY;
-    return order.payment_status === 'paid' && order.scan_count === 0 && now < new Date(order.created_at).getTime() + window;
+    now += Number(order.demo_offset_ms || 0);
+    return !order.revoked_at && order.payment_status === 'paid' && order.scan_count === 0 && now < new Date(order.created_at).getTime() + window;
 }
 export function scan(order, now = Date.now()) {
     requireRule(usage(order, now) === 'Còn hiệu lực', 'Vé không còn hiệu lực.', 409);
     return { remaining: order.ticket_type === TYPES[0] ? order.remaining_trips - 1 : order.remaining_trips, count: order.scan_count + 1 };
 }
 export function canAddTrip(order) {
-    return order.payment_status === 'paid' && order.ticket_type === TYPES[0] && order.quantity < 20;
+    return !order.revoked_at && order.payment_status === 'paid' && order.ticket_type === TYPES[0] && order.quantity < 20;
 }

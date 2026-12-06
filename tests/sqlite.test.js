@@ -15,7 +15,7 @@ const { book, changeOrder, listOrders } = await import('../backend/orders.js');
 const a = { id: randomUUID(), role: 'customer' }, b = { id: randomUUID(), role: 'customer' };
 const admin = { id: randomUUID(), role: 'admin' };
 const body = { fromStation: 'Ga Quý Công Trung Tâm', toStation: 'Ga Công Viên Văn Thánh', ticketType: 'Vé lượt', quantity: 3,
-    isStudent: false, paymentMethod: 'QR Banking', agreeNoRefund: true, expectedTotal: 42000 };
+    isStudent: false, paymentMethod: 'QR Banking', paymentOutcome:'success', agreeNoRefund: true, expectedTotal: 42000 };
 const buy = (user, extra = {}) => book(user, { ...body, requestId: randomUUID(), ...extra });
 let order;
 

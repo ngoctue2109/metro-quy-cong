@@ -28,6 +28,8 @@ import {
   Tag,
   Bell
 } from 'lucide-react';
+import DemoPayment from './DemoPayment.jsx';
+import AdminCustomer, { AdminTicketActions, DemoClockInfo } from './AdminCustomer.jsx';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, tokenOf, clearToken, startSession } from './db.js';
 
@@ -252,6 +254,9 @@ export default function App({ mode = 'customer' }) {
   const [studentIdCode, setStudentIdCode] = useState('');
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState(null);
+  const [checkout, setCheckout] = useState(null);
+  const [checkoutError, setCheckoutError] = useState('');
+  const [selectedAccountId, setSelectedAccountId] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('QR Banking');
   const [agreeNoRefund, setAgreeNoRefund] = useState(false);
   const [generatedTicket, setGeneratedTicket] = useState(null);
@@ -293,6 +298,9 @@ export default function App({ mode = 'customer' }) {
     setCurrentUser(null);
     setOrders([]);
     setAccounts([]);
+    setCheckout(null);
+    setCheckoutError('');
+    setSelectedAccountId(null);
     setFareInput('');
     setStudentIdCode('');
     setStudentUniversity('');
@@ -363,7 +371,7 @@ export default function App({ mode = 'customer' }) {
   }, [currentUser, mode]);
 
   // Chỉ báo thành công sau khi API xác nhận; không ghi dữ liệu giả khi mất mạng.
-  const mutate = async (path, method, body, message, after) => {
+  const mutate = async (path, method, body, message, after, onError) => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true);
     refreshSeq.current++;
@@ -371,13 +379,14 @@ export default function App({ mode = 'customer' }) {
     try {
       const result = await api(mode, path, method, body);
       if (version !== epoch.current) return;
-      if (result?.id && result?.qrCode) {
+      if (result?.id && result?.usageStatus) {
         setOrders(prev => [result, ...prev.filter(o => o.id !== result.id)].sort((a,b)=>b.createdTimestamp-a.createdTimestamp));
       }
       if (after) after(result);
       showToast(typeof message === 'function' ? message(result) : message);
       try { await refreshRemote(); } catch (err) { setDbError('Thao tác đã lưu, nhưng tải lại dữ liệu thất bại: ' + err.message); }
     } catch (err) {
+      if (onError) onError(err);
       if (err.status === 401) { clearPrivate(); setAuthError(err.message); }
       else { showToast(err.message, 'error'); if (err.status === 409) { try { await refreshRemote(); } catch {} } }
     } finally { busyRef.current = false; setBusy(false); }
@@ -410,14 +419,14 @@ export default function App({ mode = 'customer' }) {
   useEffect(() => {
     if (!inspectedTicket) return;
     const latest = orders.find((o) => o.id === inspectedTicket.id);
-    if (latest) {
-      setInspectedTicket(latest);
-    }
+    if (!latest || latest.revokedAt) setInspectedTicket(null);
+    else if (latest !== inspectedTicket) setInspectedTicket(latest);
   }, [orders, inspectedTicket]);
   useEffect(() => {
     if (!generatedTicket) return;
     const latest = orders.find(o => o.id === generatedTicket.id);
-    if (latest && latest !== generatedTicket) setGeneratedTicket(latest);
+    if (!latest || latest.revokedAt) setGeneratedTicket(null);
+    else if (latest !== generatedTicket) setGeneratedTicket(latest);
   }, [orders, generatedTicket]);
   useEffect(() => {
     if (appliedPromo) {
@@ -544,8 +553,18 @@ export default function App({ mode = 'customer' }) {
     if (!requestId.current || requestKey.current !== key) {
       requestId.current = crypto.randomUUID(); requestKey.current = key;
     }
-    return mutate('/orders', 'POST', {...body, requestId: requestId.current}, 'Thanh toán mô phỏng thành công! Vé QR đã sẵn sàng.', order => {
+    setCheckoutError('');
+    setGeneratedTicket(null);
+    setCheckout({...body, requestId: requestId.current});
+  };
+  const confirmCheckout = outcome => {
+    if (!checkout || busyRef.current) return;
+    setCheckoutError('');
+    return mutate('/orders', 'POST', {...checkout, paymentOutcome: outcome}, 'Thanh toán mô phỏng thành công! Vé QR đã sẵn sàng.', order => {
       setGeneratedTicket(order); setAgreeNoRefund(false); requestId.current = null;
+      setCheckout(null);
+    }, err => {
+      setCheckoutError(err.message);
     });
   };
 
@@ -570,7 +589,7 @@ export default function App({ mode = 'customer' }) {
     if (order.usageStatus !== 'Còn hiệu lực') return 0;
     if (order.scanCount > 0) return 0; // Đã quét ít nhất một lần
     const createdTs = order.createdTimestamp || 0;
-    return Math.max(0, createdTs + getRefundWindowMs(order) - nowTick);
+    return Math.max(0, createdTs + getRefundWindowMs(order) - nowTick - (order.demoOffsetMs || 0));
   };
 
   const formatCountdown = (ms) => {
@@ -595,6 +614,12 @@ export default function App({ mode = 'customer' }) {
   const handleDeleteAccount = account => {
     if (!window.confirm(`Xóa vĩnh viễn ${account.email} và toàn bộ đơn, vé, giao dịch? Chỉ dùng cho dữ liệu demo.`)) return;
     return mutate(`/admin/accounts/${encodeURIComponent(account.id)}`, 'DELETE', undefined, 'Đã xóa tài khoản khách hàng.');
+  };
+
+  const handleManageTicket = (order, action) => {
+    const labels = {revoke:'Thu hồi vé này? Khách hàng không thể sử dụng nữa. Không hoàn tiền.', 'advance-24h':'Tua thêm 24 giờ cho riêng vé này?', 'advance-30d':'Tua thêm 30 ngày cho riêng vé này?', 'reset-clock':'Đặt lại thời gian mô phỏng cho vé này?'};
+    if (!window.confirm(labels[action])) return;
+    return mutate(`/admin/tickets/${encodeURIComponent(order.id)}/${action}`, 'POST', {}, result => `Đã cập nhật vé: ${result.usageStatus}.`);
   };
 
   // --- Admin Handlers ---
@@ -640,7 +665,7 @@ export default function App({ mode = 'customer' }) {
   // --- Derived Metrics ---
   const myTickets = useMemo(() => {
     if (!currentUser) return [];
-    return orders.filter((o) => o.userId === currentUser.id);
+    return orders.filter((o) => o.userId === currentUser.id && !o.revokedAt);
   }, [orders, currentUser]);
 
   const totalRevenue = useMemo(
@@ -952,6 +977,8 @@ export default function App({ mode = 'customer' }) {
         </div>
       )}
 
+      {checkout && <DemoPayment booking={checkout} busy={busy} error={checkoutError} onClose={()=>{setCheckout(null);setCheckoutError('');}} onConfirm={confirmCheckout}/>}
+
       {/* Ticket QR Inspection Modal */}
       {inspectedTicket && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -1029,7 +1056,7 @@ export default function App({ mode = 'customer' }) {
               </div>
             </div>
 
-            {inspectedTicket.expiresAt && <p className="text-xs text-slate-600">Hết hạn: {new Date(inspectedTicket.expiresAt).toLocaleString('vi-VN', {timeZone:'Asia/Ho_Chi_Minh'})}</p>}
+            <DemoClockInfo order={inspectedTicket}/>
             <div className="bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 text-[11px] font-bold text-rose-700 text-center">
               {inspectedTicket.usageStatus === 'Đã hoàn tiền'
                 ? 'Vé đã hoàn tiền • Không còn hiệu lực'
@@ -1881,6 +1908,7 @@ export default function App({ mode = 'customer' }) {
                               <Clock className="w-3 h-3" />
                               {ticket.createdAt}
                             </p>
+                            <DemoClockInfo order={ticket}/>
                           </div>
                           <button
                             type="button"
@@ -2078,9 +2106,10 @@ export default function App({ mode = 'customer' }) {
                 <thead className="bg-slate-50"><tr>{['Tên', 'Email', 'Vai trò', 'Đơn hàng', 'Thao tác'].map(h => <th key={h} className="p-3">{h}</th>)}</tr></thead>
                 <tbody>{accounts.filter(a => `${a.name} ${a.email}`.toLowerCase().includes(accountSearch.toLowerCase())).map(a => <tr key={a.id} className="border-t border-slate-100">
                   <td className="p-3">{a.name}</td><td className="p-3">{a.email}</td><td className="p-3">{a.role === 'admin' ? 'Admin' : 'Khách hàng'}</td>
-                  <td className="p-3">{a.order_count}</td><td className="p-3">{a.role === 'customer' && <button disabled={busy} type="button" onClick={() => handleDeleteAccount(a)} className="rounded-lg bg-rose-600 text-white font-bold px-3 py-1.5">Xóa</button>}</td>
+                  <td className="p-3">{a.order_count}</td><td className="p-3"><div className="flex gap-2 flex-wrap">{a.role === 'customer' && <button type="button" onClick={()=>setSelectedAccountId(a.id)} className="rounded-lg bg-blue-50 text-blue-700 font-bold px-3 py-1.5">Xem chi tiết</button>}{a.role === 'customer' && <button disabled={busy} type="button" onClick={() => handleDeleteAccount(a)} className="rounded-lg bg-rose-600 text-white font-bold px-3 py-1.5">Xóa</button>}</div></td>
                 </tr>)}</tbody>
               </table></div>
+              {accounts.find(a=>a.id===selectedAccountId) && <AdminCustomer account={accounts.find(a=>a.id===selectedAccountId)} orders={orders} busy={busy} onAction={handleManageTicket} onInspect={setInspectedTicket} onClose={()=>setSelectedAccountId(null)}/>}
             </section>
           )}
 
@@ -2415,7 +2444,7 @@ export default function App({ mode = 'customer' }) {
                       className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
-                  {['all', 'Còn hiệu lực', 'Đã sử dụng', 'Hết hạn', 'Đã hoàn tiền'].map((statusKey) => (
+                  {['all', 'Còn hiệu lực', 'Đã sử dụng', 'Hết hạn', 'Đã hoàn tiền', 'Đã thu hồi'].map((statusKey) => (
                     <button
                       key={statusKey}
                       type="button"
@@ -2492,11 +2521,11 @@ export default function App({ mode = 'customer' }) {
                             }`}
                           >
                             {order.usageStatus || 'Còn hiệu lực'}
-                            {!order.isRefunded && order.ticketType === 'Vé lượt' && ` • còn ${order.remainingTrips ?? order.quantity} chuyến`}
+                            {!order.isRefunded && !order.revokedAt && order.ticketType === 'Vé lượt' && ` • còn ${order.remainingTrips ?? order.quantity} chuyến`}
                           </span>
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
-                          {order.isRefunded ? (
+                          {order.revokedAt ? <span className="text-xs font-bold text-rose-700">Đã thu hồi • Không hoàn tiền</span> : order.isRefunded ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 text-xs font-bold border border-rose-200">
                               Đã hoàn tiền 100%
                             </span>
@@ -2513,13 +2542,8 @@ export default function App({ mode = 'customer' }) {
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => setInspectedTicket(order)}
-                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all"
-                          >
-                            Xem QR
-                          </button>
+                          <AdminTicketActions order={order} busy={busy} onAction={handleManageTicket} onInspect={setInspectedTicket}/>
+                          <DemoClockInfo order={order}/>
                         </td>
                       </tr>
                     ))}

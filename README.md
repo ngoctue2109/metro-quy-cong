@@ -13,7 +13,7 @@ Bản độc lập dựa trên giao diện của nhóm trong `metro-quy-cong-mai
 - `data/metro.db`: file dữ liệu local tự sinh (không đóng gói); khi chạy Railway, dùng volume `/data/metro.db`.
 - `railway.json`: build, start, health check.
 
-Thanh toán, ưu đãi sinh viên, và quét qua cổng là mô phỏng. Mỗi đơn có một QR chuẩn (vé lượt chứa nhiều chuyến); vé ngày/tháng mua từng vé và không giới hạn lượt trong thời hạn. Bản này có xác thực riêng, không dùng Supabase Auth; không nhập dữ liệu hoặc tài khoản cũ từ Supabase/PostgreSQL/SQLite khác. Không có tài khoản/mật khẩu mặc định công khai. Các cải tiến từ bản Express trước bao gồm kiểm tra giá ở máy chủ, mã QR chuẩn, thu hồi phiên JWT, Admin xóa khách hàng (xóa cả lịch sử giao dịch liên quan, chỉ phù hợp dữ liệu demo). Chưa có luồng thanh toán thất bại riêng, quét QR bằng camera, hoặc xác minh sinh viên thật.
+Thanh toán, ưu đãi sinh viên, và quét qua cổng là mô phỏng. Mỗi đơn có một QR chuẩn (vé lượt chứa nhiều chuyến); vé ngày/tháng mua từng vé và không giới hạn lượt trong thời hạn. Bản này có xác thực riêng, không dùng Supabase Auth; không nhập dữ liệu hoặc tài khoản cũ từ Supabase/PostgreSQL/SQLite khác. Không có tài khoản/mật khẩu mặc định công khai. Các cải tiến từ bản Express trước bao gồm kiểm tra giá ở máy chủ, mã QR chuẩn, thu hồi phiên JWT, Admin xóa khách hàng (xóa cả lịch sử giao dịch liên quan, chỉ phù hợp dữ liệu demo). Có hộp thoại thanh toán demo theo phương thức và kịch bản thành công/thất bại; chưa có quét QR bằng camera hoặc xác minh sinh viên thật.
 
 ## 1. Chạy trên Windows
 
@@ -74,3 +74,12 @@ Tham khảo:
 ## 5. Phạm vi kiểm thử và hạn chế
 
 Đã chạy 18 bài Node test (10 quy tắc + 8 SQLite) trên Node 22.16.0 có `node:sqlite`, kiểm tra cú pháp 14 file JS/JSX bằng TypeScript parser, đối chiếu CSS/HTML/ảnh với bản ZIP mới nhất. Môi trường không truy cập npm registry (EAI_AGAIN), nên chưa cài dependencies, chưa build React, chưa chạy Express HTTP/JWT/bcrypt thực tế và chưa deploy Railway. Cần thực hiện bước 1–4 trên máy người dùng trước khi coi hệ thống hoàn tất. Dự án là bản mô phỏng học tập, không phải hệ thống thanh toán thật.
+
+## Cập nhật Admin và thanh toán mô phỏng
+
+- Admin → Tài khoản → Xem chi tiết: hồ sơ, ngày đăng ký, đơn hàng, số vé hiệu lực, số tiền đã thanh toán sau hoàn tiền.
+- Xóa vé là thu hồi vĩnh viễn quyền sử dụng (không xóa đơn/giao dịch, không hoàn tiền); ví khách hàng ẩn vé bị thu hồi.
+- +24 giờ / +30 ngày / Đặt lại giờ áp dụng cho riêng vé ngày hoặc tháng. Offset lưu trong SQLite, được kiểm tra tại backend khi quét/hoàn tiền; không thay đổi giờ máy, phiên JWT, giờ mua hoặc doanh thu. Reset không khôi phục vé thu hồi/hoàn tiền hoặc lượt đã quét.
+- Thanh toán mô phỏng: ví dùng số mẫu 0900000000, thẻ dùng số 0000 0000 0000 0000, chủ thẻ KHACH HANG DEMO, hạn 12/30; QR chỉ chứa chuỗi demo. Không nhập dữ liệu thật; không lưu/gửi thông tin ví/thẻ. Chọn thành công hoặc thất bại; thất bại trả HTTP 402 và không tạo đơn/giao dịch/vé. Có thể thử lại.
+- Migration tự động thêm revoked_at và demo_offset_ms vào tickets nếu thiếu; không xóa bảng cũ. Nên sao lưu volume trước khi deploy.
+- Khi cập nhật bản Railway đã chạy: ghi đè file nguồn trong repository hiện tại, giữ .env, package-lock.json, .git và data; chạy npm test, npm run build, kiểm thử local rồi commit/push. Giữ volume /data và Variables; tải lại trình duyệt sau deploy.

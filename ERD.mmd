@@ -18,3 +18,14 @@ erDiagram
         integer attempts
         text window_start
     }
+
+    tickets {
+        text id PK
+        text order_id FK
+        text qr_code
+        integer remaining_trips
+        integer scan_count
+        text expires_at
+        text revoked_at
+        integer demo_offset_ms
+    }

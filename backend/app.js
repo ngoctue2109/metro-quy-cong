@@ -2,7 +2,7 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { query, transaction } from './db.js';
 import { register, login, authenticate, admin } from './auth.js';
-import { listOrders, book, changeOrder } from './orders.js';
+import { listOrders, book, changeOrder, manageTicket } from './orders.js';
 import { requireRule, integer, text } from './rules.js';
 const app=express();
 app.disable('x-powered-by');
@@ -21,7 +21,7 @@ app.get('/state',async(req,res)=>{
         query('SELECT code,type,value,description,active FROM promo_codes WHERE NOT archived'+(u.role==='admin'?'':' AND active')+' ORDER BY code'),
         query("SELECT per_station,base_price,ticket_type,student_price FROM fares WHERE route_id=1"),
         listOrders(u),query('SELECT code FROM saved_promos WHERE user_id=$1',[u.id]),
-        u.role==='admin'?query('SELECT a.id,a.name,a.email,a.role,(SELECT count(*) FROM orders o WHERE o.user_id=a.id) AS order_count FROM accounts a ORDER BY a.created_at DESC'):Promise.resolve({rows:[]})]);
+        u.role==='admin'?query('SELECT a.id,a.name,a.email,a.role,a.created_at,(SELECT count(*) FROM orders o WHERE o.user_id=a.id) AS order_count FROM accounts a ORDER BY a.created_at DESC'):Promise.resolve({rows:[]})]);
     res.json({accounts:accounts.rows,stations:st.rows,promoCodes:pr.rows,orders,savedPromos:sp.rows.map(x=>x.code),baseFarePerStation:fa.rows.find(x=>x.ticket_type==='Vé lượt')?.per_station??2000,fares:fa.rows});
 });
 app.post('/orders',async(req,res)=>res.status(201).json(await book(req.user,req.body??{})));
@@ -35,6 +35,7 @@ app.post('/saved-promos',async(req,res)=>{
 });
 app.delete('/saved-promos/:code',async(req,res)=>{await query('DELETE FROM saved_promos WHERE user_id=$1 AND code=$2',[req.user.id,req.params.code]);res.json({ok:true});});
 app.use('/admin',admin);
+app.post('/admin/tickets/:id/:action',async(req,res)=>res.json(await manageTicket(req.user,req.params.id,req.params.action)));
 app.post('/admin/stations',async(req,res)=>{
     const {name,hours}=req.body??{};requireRule(text(name,150)&&text(hours,100),'Tên hoặc giờ hoạt động không hợp lệ.');
     await transaction(async q=>{
@@ -58,7 +59,7 @@ app.delete('/admin/stations/:id',async(req,res)=>{
 
         const {rows:[s]}=await q('SELECT * FROM stations WHERE id=$1 AND NOT archived',[req.params.id]);requireRule(s,'Không tìm thấy ga.',404);
         const {rows:[{count}]}=await q('SELECT count(*) AS count FROM stations WHERE route_id=1 AND NOT archived');requireRule(count>2,'Tuyến phải có ít nhất 2 ga.',409);
-        const {rowCount}=await q(`SELECT 1 FROM orders o JOIN tickets t ON t.order_id=o.id JOIN fares f ON f.id=o.fare_id WHERE o.payment_status='paid' AND (o.from_station_id=$1 OR o.to_station_id=$1) AND ((f.ticket_type='Vé lượt' AND t.remaining_trips>0) OR t.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) LIMIT 1`,[s.id]);
+        const {rowCount}=await q(`SELECT 1 FROM orders o JOIN tickets t ON t.order_id=o.id JOIN fares f ON f.id=o.fare_id WHERE o.payment_status='paid' AND t.revoked_at IS NULL AND (o.from_station_id=$1 OR o.to_station_id=$1) AND ((f.ticket_type='Vé lượt' AND t.remaining_trips>0) OR (t.expires_at IS NOT NULL AND julianday(t.expires_at)>julianday('now'))) LIMIT 1`,[s.id]);
         requireRule(!rowCount,'Ga đang có vé còn hiệu lực.',409);
         await q('UPDATE stations SET archived=true WHERE id=$1',[s.id]);
     });res.json({ok:true});
