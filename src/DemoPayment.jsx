@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 
 // Chỉ sử dụng dữ liệu thử nghiệm. Không gửi thông tin ví/thẻ lên máy chủ.
-export default function DemoPayment({ booking, busy, error, onClose, onConfirm }) {
+export default function DemoPayment({ booking, busy, error, onClose, onConfirm, onMethodChange }) {
     const [provider, setProvider] = useState('MoMo demo');
     const [wallet, setWallet] = useState('');
     const [card, setCard] = useState('');
@@ -30,7 +30,7 @@ export default function DemoPayment({ booking, busy, error, onClose, onConfirm }
         <div className="fixed inset-0 z-[100] bg-slate-900/60 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Thanh toán mô phỏng">
             <div className="bg-white rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
                 <div className="flex items-center justify-between gap-3">
-                    <h2 className="text-xl font-extrabold text-slate-900">Thanh toán mô phỏng</h2>
+                    <h2 className="text-xl font-extrabold text-slate-900">{booking.extraTripOrderId ? 'Thanh toán thêm chuyến' : 'Thanh toán mô phỏng'}</h2>
                     <button type="button" disabled={busy} onClick={onClose} className="rounded-lg px-3 py-2 bg-slate-100" aria-label="Đóng thanh toán">Đóng</button>
                 </div>
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Chỉ để kiểm thử. Không chuyển tiền thật, không nhập thông tin ví/thẻ thật. Không yêu cầu OTP, PIN hoặc CVV.</div>
@@ -38,6 +38,14 @@ export default function DemoPayment({ booking, busy, error, onClose, onConfirm }
                     <div><p className="text-xs text-slate-500">{booking.ticketType} • {booking.quantity} • {booking.paymentMethod}</p><p className="text-xs text-slate-600">{booking.fromStation} → {booking.toStation}</p></div>
                     <strong className="text-xl text-blue-700 whitespace-nowrap">{booking.expectedTotal.toLocaleString('vi-VN')}đ</strong>
                 </div>
+                {booking.extraTripOrderId && <div className="space-y-2">
+                    <p className="text-sm text-slate-700">Vé hiện tại còn {booking.remainingTrips} chuyến. Thanh toán thành công sẽ cộng thêm đúng 1 chuyến vào cùng vé QR.</p>
+                    <label className="block text-sm font-bold">Phương thức thanh toán
+                        <select disabled={busy} className={field} value={booking.paymentMethod} onChange={e=>{setValidation('');onMethodChange(e.target.value);}}>
+                            <option>Ví điện tử</option><option>QR Banking</option><option>Thẻ nội địa</option>
+                        </select>
+                    </label>
+                </div>}
                 {walletMode ? <div className="space-y-3">
                     <label className="block text-sm font-bold">Nhà cung cấp ví<select disabled={busy} className={field} value={provider} onChange={e=>setProvider(e.target.value)}><option>MoMo demo</option><option>ZaloPay demo</option><option>ShopeePay demo</option></select></label>
                     <label className="block text-sm font-bold">Số ví mô phỏng<input disabled={busy} className={field} value={wallet} maxLength={10} inputMode="numeric" placeholder="0900000000" autoComplete="off" onChange={e=>setWallet(e.target.value)} /></label>

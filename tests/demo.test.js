@@ -54,7 +54,7 @@ test('Tua 24h vé ngày, 30 ngày vé tháng; chặn quét và hoàn tiền khi 
 test('Thu hồi vé không xóa doanh thu; khách hàng không được quét/hoàn/thêm chuyến',async()=>{
  const before=await counts();await assert.rejects(manageTicket(b,legacy,'revoke'),e=>e.status===403);
  const o=await manageTicket(admin,legacy,'revoke');assert.equal(o.usageStatus,'Đã thu hồi');assert.equal(o.qrCode,null);assert.equal(o.isRefunded,false);
- for(const act of ['scan','refund','extra-trip'])await assert.rejects(changeOrder(a,legacy,act),e=>e.status===409);
+ for(const act of ['scan','refund','extra-trip'])await assert.rejects(changeOrder(a,legacy,act,{requestId:randomUUID(),paymentMethod:'QR Banking',paymentOutcome:'success',expectedTotal:10000}),e=>e.status===409);
  await assert.rejects(manageTicket(admin,legacy,'reset-clock'),e=>e.status===409);
  assert.deepEqual(await counts(),before);
 });

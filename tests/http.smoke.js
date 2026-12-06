@@ -32,7 +32,12 @@ try{
  await call(`/orders/${o.id}/scan`,'POST',{},b.token,404);
  const scanned=await call(`/orders/${o.id}/scan`,'POST',{},a.token);assert.equal(scanned.remainingTrips,2);
  await call(`/orders/${o.id}/refund`,'POST',{},a.token,409);
- const added=await call(`/orders/${o.id}/extra-trip`,'POST',{},a.token);assert.equal(added.quantity,4);assert.equal(added.totalPrice,unit*4);
+ const extra={requestId:randomUUID(),paymentMethod:'Ví điện tử',paymentOutcome:'success',expectedTotal:unit};
+ await call(`/orders/${o.id}/extra-trip`,'POST',{},a.token,400);
+ await call(`/orders/${o.id}/extra-trip`,'POST',{...extra,paymentOutcome:'failure'},a.token,402);
+ await call(`/orders/${o.id}/extra-trip`,'POST',extra,b.token,404);
+ const added=await call(`/orders/${o.id}/extra-trip`,'POST',extra,a.token);assert.equal(added.quantity,4);assert.equal(added.totalPrice,unit*4);assert.equal(added.remainingTrips,3);assert.equal(added.qrCode,o.qrCode);
+ const repeated=await call(`/orders/${o.id}/extra-trip`,'POST',extra,a.token);assert.equal(repeated.quantity,4);
  const day=state.fares.find(x=>x.ticket_type==='Vé ngày');
  const pass=await call('/orders','POST',{...body,ticketType:'Vé ngày',quantity:1,expectedTotal:day.base_price,requestId:randomUUID()},b.token,201);
  const scannedPass=await call(`/orders/${pass.id}/scan`,'POST',{},b.token);assert.equal(scannedPass.usageStatus,'Còn hiệu lực');assert.equal(scannedPass.scanCount,1);

@@ -64,7 +64,7 @@ export async function book(user,b) {
         return getOrder(q,id);
     });
 }
-export async function changeOrder(user,id,action) {
+export async function changeOrder(user,id,action,b = {}) {
     requireRule(user.role==='customer'||(user.role==='admin'&&action==='scan'),'Không có quyền thực hiện thao tác này.',403);
     return transaction(async q=>{
         const {rows:[o]}=await q(selectOrder+' WHERE o.id=$1',[id]);
@@ -78,10 +78,22 @@ export async function changeOrder(user,id,action) {
             const s=scan(o);
             await q('UPDATE tickets SET remaining_trips=$2,scan_count=$3 WHERE order_id=$1',[id,s.remaining,s.count]);
         }else if(action==='extra-trip'){
-            requireRule(canAddTrip(o),'Chỉ thêm chuyến cho vé lượt chưa hoàn tiền, tối đa 20 chuyến/đơn.',409);
+            requireRule(['success','failure'].includes(b.paymentOutcome),'Cần chọn kịch bản thanh toán mô phỏng.');
+            requireRule(METHODS.includes(b.paymentMethod),'Phương thức thanh toán không hợp lệ.');
+            requireRule(typeof b.requestId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(b.requestId),'Mã yêu cầu không hợp lệ.');
+            requireRule(b.expectedTotal === o.unit_price,'Giá thêm chuyến đã thay đổi. Vui lòng kiểm tra lại.',409);
+            const paymentId = b.requestId.toLowerCase();
+            // Dùng khóa chính payments.id để chống ghi trùng mà không đổi schema SQLite.
+            const {rows:[previous]} = await q('SELECT order_id,kind,amount,method FROM payments WHERE id=$1',[paymentId]);
+            if (previous) {
+                requireRule(previous.order_id===id && previous.kind==='extra_trip' && previous.amount===o.unit_price && previous.method===b.paymentMethod && b.paymentOutcome==='success','Mã yêu cầu đã được sử dụng.',409);
+                return getOrder(q,id);
+            }
+            requireRule(canAddTrip(o),'Chỉ thêm chuyến cho vé lượt chưa hoàn tiền hoặc thu hồi, tối đa 20 chuyến/đơn.',409);
+            requireRule(b.paymentOutcome==='success','Thanh toán mô phỏng thất bại. Không thêm chuyến, không trừ tiền. Bạn có thể thử lại.',402);
             await q('UPDATE orders SET quantity=quantity+1,total_price=total_price+unit_price WHERE id=$1',[id]);
             await q('UPDATE tickets SET remaining_trips=remaining_trips+1 WHERE order_id=$1',[id]);
-            await q("INSERT INTO payments(order_id,kind,amount,method) VALUES($1,'extra_trip',$2,$3)",[id,o.unit_price,o.payment_method]);
+            await q("INSERT INTO payments(id,order_id,kind,amount,method) VALUES($1,$2,'extra_trip',$3,$4)",[paymentId,id,o.unit_price,b.paymentMethod]);
         }else requireRule(false,'Thao tác không hợp lệ.');
         return getOrder(q,id);
     });

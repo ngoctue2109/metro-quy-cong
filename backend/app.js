@@ -25,7 +25,7 @@ app.get('/state',async(req,res)=>{
     res.json({accounts:accounts.rows,stations:st.rows,promoCodes:pr.rows,orders,savedPromos:sp.rows.map(x=>x.code),baseFarePerStation:fa.rows.find(x=>x.ticket_type==='Vé lượt')?.per_station??2000,fares:fa.rows});
 });
 app.post('/orders',async(req,res)=>res.status(201).json(await book(req.user,req.body??{})));
-app.post('/orders/:id/:action',async(req,res)=>res.json(await changeOrder(req.user,req.params.id,req.params.action)));
+app.post('/orders/:id/:action',async(req,res)=>res.json(await changeOrder(req.user,req.params.id,req.params.action,req.body??{})));
 app.post('/saved-promos',async(req,res)=>{
     const code=req.body?.code;
     requireRule(text(code,40),'Mã không hợp lệ.');

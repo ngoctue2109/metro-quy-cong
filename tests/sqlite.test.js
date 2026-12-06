@@ -49,7 +49,7 @@ test('SQLite: quyền sở hữu, quét vé và mua thêm lượt', async () => 
     await assert.rejects(changeOrder(b,order.id,'scan'), e=>e.status===404);
     assert.equal((await changeOrder(a,order.id,'scan')).remainingTrips,2);
     await assert.rejects(changeOrder(a,order.id,'refund'),e=>e.status===409);
-    const added=await changeOrder(a,order.id,'extra-trip');
+    const added=await changeOrder(a,order.id,'extra-trip',{requestId:randomUUID(),paymentMethod:'QR Banking',paymentOutcome:'success',expectedTotal:14000});
     assert.equal(added.quantity,4);assert.equal(added.remainingTrips,3);assert.equal(added.totalPrice,56000);
 });
 test('SQLite: vé ngày/tháng, ưu đãi và QR riêng', async () => {

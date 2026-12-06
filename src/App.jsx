@@ -261,7 +261,6 @@ export default function App({ mode = 'customer' }) {
   const [agreeNoRefund, setAgreeNoRefund] = useState(false);
   const [generatedTicket, setGeneratedTicket] = useState(null);
   const [inspectedTicket, setInspectedTicket] = useState(null);
-  const [addTripTicket, setAddTripTicket] = useState(null);
   const [nowTick, setNowTick] = useState(Date.now());
 
   // --- Admin Station, Promo & Fare State ---
@@ -290,6 +289,7 @@ export default function App({ mode = 'customer' }) {
   const epoch = useRef(0);
   const requestId = useRef(null);
   const requestKey = useRef('');
+  const extraTripRequests = useRef(new Map());
   const refreshSeq = useRef(0);
 
   const clearPrivate = () => {
@@ -309,7 +309,6 @@ export default function App({ mode = 'customer' }) {
     setPromoCodes([]);
     setGeneratedTicket(null);
     setInspectedTicket(null);
-    setAddTripTicket(null);
     setAppliedPromo(null);
     setAgreeNoRefund(false);
     setCustomerTab('book');
@@ -319,6 +318,7 @@ export default function App({ mode = 'customer' }) {
     setLoginPassword('');
     setDbError('');
     requestId.current = null;
+    extraTripRequests.current.clear();
   };
   const refreshRemote = async (resetFare = false) => {
     const version = epoch.current;
@@ -562,6 +562,18 @@ export default function App({ mode = 'customer' }) {
     // Bước 2: chỉ gọi API khi người dùng đã chọn một kịch bản hợp lệ.
     if (outcome !== 'success' && outcome !== 'failure') return;
     setCheckoutError('');
+    if (checkout.extraTripOrderId) {
+      const orderId = checkout.extraTripOrderId;
+      const body = { requestId: checkout.requestId, expectedTotal: checkout.expectedTotal,
+        paymentMethod: checkout.paymentMethod, paymentOutcome: outcome };
+      return mutate(`/orders/${encodeURIComponent(orderId)}/extra-trip`, 'POST', body,
+        'Thanh toán thành công! Đã thêm một chuyến vào vé hiện tại.', order => {
+          extraTripRequests.current.delete(orderId);
+          setGeneratedTicket(prev => prev?.id === orderId ? order : prev);
+          setInspectedTicket(prev => prev?.id === orderId ? order : prev);
+          setCheckout(null);
+        }, err => setCheckoutError(err.message));
+    }
     return mutate('/orders', 'POST', {...checkout, paymentOutcome: outcome}, 'Thanh toán mô phỏng thành công! Vé QR đã sẵn sàng.', order => {
       setGeneratedTicket(order); setAgreeNoRefund(false); requestId.current = null;
       setCheckout(null);
@@ -611,7 +623,26 @@ export default function App({ mode = 'customer' }) {
     return mutate(`/orders/${encodeURIComponent(id)}/refund`, 'POST', {}, 'Đã hoàn tiền mô phỏng thành công.');
   };
   const getExtraTripPrice = order => order.unitPrice;
-  const handleConfirmAddTrip = id => mutate(`/orders/${encodeURIComponent(id)}/extra-trip`, 'POST', {}, 'Đã thêm một chuyến.', () => setAddTripTicket(null));
+  const openExtraTripCheckout = ticket => {
+    if (!dbReady || busyRef.current || checkout || ticket.isRefunded || ticket.revokedAt || ticket.ticketType !== 'Vé lượt' || ticket.quantity >= 20) return;
+    // Mở hộp thoại, chưa gọi API. Giữ ID khi thử lại để tránh cộng trùng nếu mất mạng.
+    let pending = extraTripRequests.current.get(ticket.id);
+    if (!pending) {
+      pending = { requestId: crypto.randomUUID(), paymentMethod: ticket.paymentMethod || 'QR Banking' };
+      extraTripRequests.current.set(ticket.id, pending);
+    }
+    setCheckoutError('');
+    setCheckout({ ...pending, extraTripOrderId: ticket.id, ticketType: ticket.ticketType,
+      fromStation: ticket.fromStation, toStation: ticket.toStation, quantity: 1,
+      remainingTrips: ticket.remainingTrips, expectedTotal: getExtraTripPrice(ticket) });
+  };
+  const changeExtraTripMethod = method => {
+    if (!checkout?.extraTripOrderId || busyRef.current) return;
+    const pending = extraTripRequests.current.get(checkout.extraTripOrderId);
+    if (pending) pending.paymentMethod = method;
+    setCheckout(prev => ({...prev, paymentMethod: method}));
+    setCheckoutError('');
+  };
   const handleToggleGateScan = id => mutate(`/orders/${encodeURIComponent(id)}/scan`, 'POST', {}, 'Đã mô phỏng quét vé qua cổng thành công.');
   const handleDeleteAccount = account => {
     if (!window.confirm(`Xóa vĩnh viễn ${account.email} và toàn bộ đơn, vé, giao dịch? Chỉ dùng cho dữ liệu demo.`)) return;
@@ -979,7 +1010,7 @@ export default function App({ mode = 'customer' }) {
         </div>
       )}
 
-      {checkout && <DemoPayment booking={checkout} busy={busy} error={checkoutError} onClose={()=>{setCheckout(null);setCheckoutError('');}} onConfirm={confirmCheckout}/>}
+      {checkout && <DemoPayment booking={checkout} busy={busy} error={checkoutError} onClose={()=>{setCheckout(null);setCheckoutError('');}} onConfirm={confirmCheckout} onMethodChange={checkout.extraTripOrderId ? changeExtraTripMethod : undefined}/>}
 
       {/* Ticket QR Inspection Modal */}
       {inspectedTicket && (
@@ -1078,60 +1109,6 @@ export default function App({ mode = 'customer' }) {
               <ScanLine className="w-4 h-4 text-teal-400" />
               Mô phỏng quét QR qua cổng ga
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* Add Extra Trip Confirmation Modal */}
-      {addTripTicket && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg">
-                Thêm chuyến • {addTripTicket.id}
-              </span>
-              <button
-                type="button"
-                onClick={() => setAddTripTicket(null)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="space-y-2">
-              <h3 className="text-base font-extrabold text-slate-900">
-                Mua bổ sung thêm 1 chuyến đi
-              </h3>
-              <p className="text-xs text-slate-600">
-                Hành trình: <span className="font-bold text-slate-900">{addTripTicket.fromStation} → {addTripTicket.toStation}</span>
-              </p>
-              <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3.5 text-xs space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Số chuyến còn lại hiện tại:</span>
-                  <span className="font-bold text-slate-900">{addTripTicket.remainingTrips ?? addTripTicket.quantity} chuyến</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Số tiền cần trả thêm:</span>
-                  <span className="font-extrabold text-blue-700">+{getExtraTripPrice(addTripTicket).toLocaleString('vi-VN')}đ</span>
-                </div>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setAddTripTicket(null)}
-                className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                onClick={() => handleConfirmAddTrip(addTripTicket.id)}
-                className="py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow"
-              >
-                Xác nhận (+{getExtraTripPrice(addTripTicket).toLocaleString('vi-VN')}đ)
-              </button>
-            </div>
           </div>
         </div>
       )}
@@ -1971,7 +1948,8 @@ export default function App({ mode = 'customer' }) {
                             <div className="flex gap-2">
                               {ticket.ticketType === 'Vé lượt' && ticket.quantity < 20 && <button
                                 type="button"
-                                onClick={() => setAddTripTicket(ticket)}
+                                disabled={busy || !dbReady || Boolean(checkout)}
+                                onClick={() => openExtraTripCheckout(ticket)}
                                 className="flex-1 py-2 px-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition-all"
                               >
                                 + Thêm chuyến (+{extraPrice.toLocaleString('vi-VN')}đ)
