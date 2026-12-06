@@ -1,0 +1,20 @@
+erDiagram
+    roles ||--o{ accounts : phan_quyen
+    accounts ||--o{ orders : dat_ve
+    accounts ||--o{ sessions : phien
+    accounts ||--o{ saved_promos : luu_ma
+    promo_codes ||--o{ saved_promos : ma_duoc_luu
+    routes ||--o{ stations : bao_gom
+    routes ||--o{ fares : bieu_gia
+    ticket_types ||--o{ fares : loai_ve
+    fares ||--o{ orders : tinh_gia
+    stations ||--o{ orders : ga_di
+    stations ||--o{ orders : ga_den
+    promo_codes o|--o{ orders : giam_gia
+    orders ||--o{ payments : giao_dich
+    orders ||--o| tickets : phat_hanh
+    login_limits {
+        text email PK
+        integer attempts
+        text window_start
+    }
